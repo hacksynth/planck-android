@@ -1,0 +1,50 @@
+From: planck-android <noreply@localhost>
+Subject: [PATCH] libmeminfo: use BpfMapRO::init() for optional gpu_mem_total_map
+
+Android 17 calls Debug.getGpuTotalUsageKb() -> ReadProcessGpuUsageKb()
+from MemInfoReader.getKernelUsedSizeKb() in system_server. Both
+ReadPerProcessGpuMem() and ReadProcessGpuUsageKb() construct
+BpfMapRO(kBpfGpuMemTotalMap) and then check isValid(), but the
+BpfMapRO(const char*) constructor calls abortOnMismatch() and aborts
+immediately when the pinned map is missing or inaccessible (for example
+on mainline kernels where gpuMem.bpf fails to load).
+
+Use BpfMapRO::init() so a missing or inaccessible map returns false
+cleanly instead of crashing system_server with SIGABRT.
+
+diff --git a/sysmeminfo.cpp b/sysmeminfo.cpp
+index c014987..3a5665d 100644
+--- a/sysmeminfo.cpp
++++ b/sysmeminfo.cpp
+@@ -415,10 +415,11 @@ bool ReadPerProcessGpuMem([[maybe_unused]] std::unordered_map<uint32_t, uint64_t
+ #if defined(__ANDROID__) && !defined(__ANDROID_APEX__) && !defined(__ANDROID_VNDK__)
+     static constexpr const char kBpfGpuMemTotalMap[] = "/sys/fs/bpf/map_gpuMem_gpu_mem_total_map";
+ 
+-    // Use the read-only wrapper BpfMapRO to properly retrieve the read-only map.
+-    auto map = bpf::BpfMapRO<uint64_t, uint64_t>(kBpfGpuMemTotalMap);
+-    if (!map.isValid()) {
+-        LOG(ERROR) << "Can't open file: " << kBpfGpuMemTotalMap;
++    // Use the read-only wrapper BpfMapRO::init() so a missing or inaccessible
++    // gpu_mem_total_map returns false instead of aborting in the constructor.
++    bpf::BpfMapRO<uint64_t, uint64_t> map;
++    if (auto init_res = map.init(kBpfGpuMemTotalMap); !init_res.ok()) {
++        LOG(ERROR) << "Can't open file: " << kBpfGpuMemTotalMap << ": " << init_res.error();
+         return false;
+     }
+ 
+@@ -469,10 +470,11 @@ bool ReadProcessGpuUsageKb([[maybe_unused]] uint32_t pid, [[maybe_unused]] uint3
+     // BPF Key [32-bits GPU ID | 32-bits PID]
+     uint64_t kBpfKeyGpuUsage = ((uint64_t)gpu_id << 32) | pid;
+ 
+-    // Use the read-only wrapper BpfMapRO to properly retrieve the read-only map.
+-    auto map = bpf::BpfMapRO<uint64_t, uint64_t>(kBpfGpuMemTotalMap);
+-    if (!map.isValid()) {
+-        LOG(ERROR) << "Can't open file: " << kBpfGpuMemTotalMap;
++    // Use the read-only wrapper BpfMapRO::init() so a missing or inaccessible
++    // gpu_mem_total_map returns false instead of aborting in the constructor.
++    bpf::BpfMapRO<uint64_t, uint64_t> map;
++    if (auto init_res = map.init(kBpfGpuMemTotalMap); !init_res.ok()) {
++        LOG(ERROR) << "Can't open file: " << kBpfGpuMemTotalMap << ": " << init_res.error();
+         return false;
+     }
+ 

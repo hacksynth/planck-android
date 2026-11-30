@@ -1,5 +1,5 @@
 #
-# LineageOS 23.2 product definition for HUAWEI MateBook E 2019 (planck).
+# LineageOS 24.0 product definition for HUAWEI MateBook E 2019 (planck).
 #
 
 $(call inherit-product, frameworks/native/build/tablet-10in-xhdpi-2048-dalvik-heap.mk)

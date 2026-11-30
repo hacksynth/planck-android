@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# Synchronize LineageOS 23.2 and expose this checkout as device/huawei/planck.
+# Synchronize LineageOS 24.0 and expose this checkout as device/huawei/planck.
 #
 set -Eeuo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 android_root=${ANDROID_ROOT:-${repo_root}/.work/lineage}
-branch=${LINEAGE_BRANCH:-lineage-23.2}
+branch=${LINEAGE_BRANCH:-lineage-24.0}
 lineage_manifest=${LINEAGE_MANIFEST_URL:-https://mirrors.bfsu.edu.cn/git/lineageOS/LineageOS/android.git}
 repo_url=${REPO_URL:-https://mirrors.bfsu.edu.cn/git/git-repo}
 # BFSU asks clients to keep repo/AOSP concurrency at four or below.
@@ -66,13 +66,15 @@ configure_bfsu_manifest() {
 
 mkdir -p "${android_root}" "${android_root}/.repo/local_manifests"
 
-if [[ ! -d ${android_root}/.repo ]]; then
-    (
-        cd "${android_root}"
-        REPO_URL="${repo_url}" repo init -u "${lineage_manifest}" \
-            -b "${branch}" --git-lfs
-    )
+if [[ -d ${android_root}/.repo/manifests/.git ]]; then
+    git -C "${android_root}/.repo/manifests" checkout -- default.xml >/dev/null 2>&1 || true
 fi
+
+(
+    cd "${android_root}"
+    REPO_URL="${repo_url}" repo init -u "${lineage_manifest}" \
+        -b "${branch}" --git-lfs
+)
 
 configure_bfsu_manifest
 
@@ -83,6 +85,28 @@ install -m 0644 "${repo_root}/manifests/local_manifest_planck.xml" \
     cd "${android_root}"
     repo sync -c --force-sync -j"${jobs}"
 )
+
+apply_lineage_patches() {
+    local target_rel=$1
+    local patch_dir=${repo_root}/patches/lineage/$2
+    local target_dir=${android_root}/${target_rel}
+    local p
+
+    [[ -d ${patch_dir} ]] || return 0
+    [[ -d ${target_dir} ]] || die "missing LineageOS project at ${target_dir}"
+    for p in "${patch_dir}"/*.patch; do
+        [[ -f ${p} ]] || continue
+        if patch -d "${target_dir}" -p1 -R --dry-run --silent <"${p}" >/dev/null 2>&1; then
+            printf 'Patch already applied to %s: %s\n' "${target_rel}" "${p##*/}"
+        else
+            printf 'Applying %s to %s\n' "${p##*/}" "${target_rel}"
+            patch -d "${target_dir}" -p1 <"${p}"
+        fi
+    done
+}
+
+apply_lineage_patches build/soong build_soong
+apply_lineage_patches system/memory/libmeminfo system_memory_libmeminfo
 
 device_path="${android_root}/device/huawei/planck"
 mkdir -p "${device_path%/*}"
@@ -113,7 +137,7 @@ Next:
   source ${repo_root}/scripts/planck-env.sh
   source build/envsetup.sh
   bash ${repo_root}/scripts/build-kernel.sh
-  breakfast lineage_planck-bp4a-userdebug
+  breakfast lineage_planck-cp2a-userdebug
   m bacon superimage
 EOF
 

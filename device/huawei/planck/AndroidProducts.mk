@@ -6,6 +6,6 @@ PRODUCT_MAKEFILES := \
     $(LOCAL_DIR)/lineage_planck.mk
 
 COMMON_LUNCH_CHOICES := \
-    lineage_planck-bp4a-userdebug \
-    lineage_planck-bp4a-eng
+    lineage_planck-cp2a-userdebug \
+    lineage_planck-cp2a-eng
 

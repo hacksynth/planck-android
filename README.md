@@ -1,6 +1,6 @@
 # LineageOS on HUAWEI MateBook E 2019 (`planck`)
 
-面向 HUAWEI MateBook E 2019（PAK-AL09，Snapdragon 850 / SDM850）的 LineageOS 23.2（Android 16）移植工程。
+面向 HUAWEI MateBook E 2019（PAK-AL09，Snapdragon 850 / SDM850）的 LineageOS 24.0（Android 17）移植工程。
 
 > **状态：首个可构建基线，尚未完成真机验收。**
 >
@@ -12,7 +12,7 @@
 
 1. 在树外构建 Linux stable v7.3.5 `arm64` 内核，启用 Android/Bionic 与 SELinux 所需接口。
 2. 在主线上游 `sdm850-huawei-matebook-e-2019` 设备树上叠加 Planck EC、电池、UCSI 和 Android USB 调试配置。
-3. 使用 LineageOS 23.2 设备树生成 `super`、`boot`、`metadata` 和 `userdata` 镜像。
+3. 使用 LineageOS 24.0 设备树生成 `super`、`boot`、`metadata` 和 `userdata` 镜像。
 4. 通过 ESP 上的 Unified Kernel Image（UKI）或已有 AA64 UEFI 启动器加载内核、Android ramdisk、Planck DTB 和命令行。
 5. 图形使用 mainline DRM/MSM + minigbm + drm_hwcomposer；首版使用 ANGLE/SwiftShader，后续可替换为 Freedreno/Turnip 硬件 Vulkan。
 
@@ -35,9 +35,9 @@
 ## 构建前提
 
 - 64 位 Linux 构建机，建议 32 GiB 内存以上。
-- 32 GiB 内存的机器建议配置至少 32 GiB Swap；Android 16 的 Soong
+- 32 GiB 内存的机器建议配置至少 32 GiB Swap；Android 17 的 Soong
   模块图分析可能超过 30 GiB 内存。
-- LineageOS 23.2 全量源码建议预留至少 400 GiB；内核与固件另需约 20 GiB。
+- LineageOS 24.0 全量源码建议预留至少 400 GiB；内核与固件另需约 20 GiB。
 - `aarch64-linux-gnu-` 或可用的 LLVM/Clang 交叉工具链、`dtc`、`make`、`bc`、`bison`、`flex`、`python3`。
 - 生成 UKI 时需要支持 `--devicetree` 的 systemd `ukify`。
 - 目标机 BIOS 中可关闭 Secure Boot，且能从 GPT ESP 启动 AArch64 UEFI 程序。
@@ -46,7 +46,7 @@
 ## 快速开始
 
 ```sh
-# 1. 通过 BFSU 镜像同步 LineageOS 23.2（默认并发为 4）
+# 1. 通过 BFSU 镜像同步 LineageOS 24.0（默认并发为 4）
 bash scripts/bootstrap.sh
 
 # 2. 加载共享 ccache 与源码路径（可通过 CCACHE_DIR 覆盖默认位置）
@@ -62,7 +62,7 @@ source build/envsetup.sh
 bash ../../scripts/build-kernel.sh
 
 # 5. 构建 LineageOS
-breakfast lineage_planck-bp4a-userdebug
+breakfast lineage_planck-cp2a-userdebug
 m bacon superimage
 cd ../..
 

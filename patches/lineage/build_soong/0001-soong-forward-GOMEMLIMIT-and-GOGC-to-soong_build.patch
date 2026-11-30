@@ -1,0 +1,26 @@
+From: planck-android <noreply@localhost>
+Subject: [PATCH] soong: forward GOMEMLIMIT and GOGC to soong_build
+
+Android 17's soong_build is invoked with `env -i`, dropping GOMEMLIMIT
+and GOGC from the caller's environment. On 32 GiB hosts this lets Go's
+heap expand past 50 GiB and OOM-kill during module analysis.
+
+Forward GOMEMLIMIT and GOGC when set by the build environment.
+
+diff --git a/ui/build/soong.go b/ui/build/soong.go
+index 4521b4abe..910f4e76b 100644
+--- a/ui/build/soong.go
++++ b/ui/build/soong.go
+@@ -230,6 +230,12 @@ func (pb PrimaryBuilderFactory) primaryBuilderInvocation(config Config) bootstra
+ 		// https://github.com/golang/proposal/blob/master/design/24543-non-cooperative-preemption.md
+ 		invocationEnv["GODEBUG"] = "asyncpreemptoff=1"
+ 	}
++	if v := os.Getenv("GOMEMLIMIT"); v != "" {
++		invocationEnv["GOMEMLIMIT"] = v
++	}
++	if v := os.Getenv("GOGC"); v != "" {
++		invocationEnv["GOGC"] = v
++	}
+ 
+ 	var allArgs []string
+ 	allArgs = append(allArgs, pb.specificArgs...)

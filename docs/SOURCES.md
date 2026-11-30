@@ -4,7 +4,7 @@
 
 | 来源 | 用途 | 固定版本 |
 |---|---|---|
-| [LineageOS/android](https://github.com/LineageOS/android) | Android 16 / LineageOS 23.2 | 分支 `lineage-23.2` |
+| [LineageOS/android](https://github.com/LineageOS/android) | Android 17 / LineageOS 24.0 | 分支 `lineage-24.0` |
 | [gregkh/linux stable](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git) | Planck mainline 内核 | `v7.3.5` / `988117cc1bb17338c586a4e21ade88b5397eac33` |
 | [AOSPM generic SDM845](https://github.com/aospm/android_device_generic_sdm845) | 主线上运行的 Android 图形、音频与 QRTR 设计 | 历史参考 |
 | [Gaokun Android](https://github.com/vahiru/gaokun-android) | 同系列 AArch64 UEFI Android 架构 | `v1.0.0-rc.4` / `b68156b6b495eb35b9be4f7a584a04018d126a6d` |

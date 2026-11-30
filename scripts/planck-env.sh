@@ -23,6 +23,10 @@ mkdir -p "${planck_ccache_dir}"
 
 export ANDROID_ROOT="${ANDROID_ROOT:-${planck_root}/.work/lineage}"
 export PLANCK_KERNEL_WORK="${PLANCK_KERNEL_WORK:-${planck_root}/.work/kernel}"
+export SOONG_NINJA="${SOONG_NINJA:-ninja}"
+export SOONG_INCREMENTAL_ANALYSIS="${SOONG_INCREMENTAL_ANALYSIS:-false}"
+export GOMEMLIMIT="${GOMEMLIMIT:-26GiB}"
+export GOGC="${GOGC:-50}"
 export USE_CCACHE=1
 export CCACHE_EXEC="${CCACHE_EXEC:-/usr/bin/ccache}"
 export CCACHE_DIR="${planck_ccache_dir}"
