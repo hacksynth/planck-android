@@ -12,6 +12,12 @@ TARGET_DISABLE_FASTBOOTD := true
 $(call inherit-product, vendor/lineage/config/common_full_tablet_wifionly.mk)
 $(call inherit-product, device/huawei/planck/device.mk)
 
+# Optional out-of-tree GApps integration (MindTheGapps 17 + Pixel apps).
+ifeq ($(WITH_GMS),true)
+$(call inherit-product-if-exists, vendor/gapps/arm64/arm64-vendor.mk)
+$(call inherit-product-if-exists, vendor/gapps-pixel-apps/pixel-apps.mk)
+endif
+
 PRODUCT_NAME := lineage_planck
 PRODUCT_DEVICE := planck
 PRODUCT_BRAND := HUAWEI
