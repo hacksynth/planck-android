@@ -118,6 +118,13 @@ done
 copy_if_present qcom/a630_sqe.fw
 copy_if_present qcom/a630_gmu.bin
 
+# HUAWEI MateBook E 2019 fingerprint TrustZone app (extracted from BIOS TZAPPS/FINGERPR.MBN).
+for fp_src in planck/FINGERPR.MBN TZAPPS/FINGERPR.MBN FINGERPR.MBN; do
+    if install_firmware_file "${fp_src}" "planck/FINGERPR.MBN"; then
+        break
+    fi
+done
+
 if ((copied == 0)); then
     cat >&2 <<EOF
 No supported firmware files were found under:

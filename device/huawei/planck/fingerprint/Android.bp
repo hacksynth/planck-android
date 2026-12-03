@@ -1,0 +1,33 @@
+cc_binary {
+    name: "android.hardware.biometrics.fingerprint-service.planck",
+    relative_install_path: "hw",
+    vendor: true,
+    init_rc: ["android.hardware.biometrics.fingerprint-service.planck.rc"],
+    vintf_fragment_modules: ["android.hardware.biometrics.fingerprint-service.planck.xml"],
+    srcs: [
+        "QseeFingerprint.cpp",
+        "FingerprintHal.cpp",
+        "main.cpp",
+    ],
+    stl: "c++_static",
+    shared_libs: [
+        "libbinder_ndk",
+        "liblog",
+    ],
+    static_libs: [
+        "android.hardware.biometrics.fingerprint-V5-ndk",
+        "android.hardware.biometrics.common-V4-ndk",
+        "android.hardware.keymaster-V4-ndk",
+        "libbase",
+    ],
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+}
+
+vintf_fragment {
+    name: "android.hardware.biometrics.fingerprint-service.planck.xml",
+    src: "android.hardware.biometrics.fingerprint-service.planck.xml",
+    vendor: true,
+}

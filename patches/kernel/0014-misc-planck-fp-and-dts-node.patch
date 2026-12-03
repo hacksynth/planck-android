@@ -1,0 +1,584 @@
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index 7364931da..4b15d0e5a 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -568,6 +568,14 @@ config MCHP_LAN966X_PCI
+ 	    - lan966x-miim (MDIO_MSCC_MIIM)
+ 	    - lan966x-switch (LAN966X_SWITCH)
+ 
++config PLANCK_FP
++	tristate "HUAWEI MateBook E 2019 (planck) fingerprint QSEECOM bridge"
++	depends on QCOM_QSEECOM && GPIOLIB && REGULATOR
++	help
++	  Exposes /dev/planck_fp to control the MateBook E 2019 fingerprint
++	  power rail, reset/IRQ/vendor GPIOs, and QSEECOM trusted application
++	  lifecycle and RPC calls.
++
+ source "drivers/misc/c2port/Kconfig"
+ source "drivers/misc/eeprom/Kconfig"
+ source "drivers/misc/cb710/Kconfig"
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index e8d8d5d88..a72dcf70f 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -71,3 +71,4 @@ obj-y				+= keba/
+ obj-y				+= amd-sbi/
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
+ obj-$(CONFIG_INTEL_SSEI)	+= issei/
++obj-$(CONFIG_PLANCK_FP)		+= planck_fp.o
+diff --git a/drivers/misc/planck_fp.c b/drivers/misc/planck_fp.c
+new file mode 100644
+index 000000000..17b9ee58f
+--- /dev/null
++++ b/drivers/misc/planck_fp.c
+@@ -0,0 +1,497 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * HUAWEI MateBook E 2019 (planck) fingerprint power/GPIO/IRQ and QSEECOM bridge.
++ */
++
++#include <linux/atomic.h>
++#include <linux/delay.h>
++#include <linux/device.h>
++#include <linux/firmware/qcom/qcom_scm.h>
++#include <linux/firmware/qcom/qcom_tzmem.h>
++#include <linux/fs.h>
++#include <linux/gpio/consumer.h>
++#include <linux/interrupt.h>
++#include <linux/ioctl.h>
++#include <linux/miscdevice.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/poll.h>
++#include <linux/regulator/consumer.h>
++#include <linux/sizes.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++#include <linux/wait.h>
++
++#define PLANCK_FP_MAX_APP_SIZE		SZ_4M
++#define PLANCK_FP_CMD_POOL_SIZE		SZ_512K
++#define PLANCK_FP_MAX_CMD_SIZE		SZ_256K
++
++struct planck_fp_info {
++	__u32 qsee_version;
++	__u32 vendor_gpio;	/* 0 = Goodix GXFP61A2, 1 = Elan ELAN7002 */
++	__u32 irq_count;
++	__u32 irq_level;
++	__u32 power_on;
++	__u32 app_id;
++};
++
++struct planck_fp_lookup {
++	char name[64];
++	__u32 app_id;
++	__s32 err;
++};
++
++struct planck_fp_load_app {
++	__u64 image_ptr;
++	__u32 total_len;
++	__u32 mdt_len;
++	__u32 img_len;
++	__u32 app_id;
++	__u64 scm_result;
++	__u64 resp_type;
++	__u64 data;
++};
++
++struct planck_fp_send_cmd {
++	__u32 app_id;
++	__u32 req_len;
++	__u32 rsp_len;
++	__u32 reserved;
++	__u64 req_ptr;
++	__u64 rsp_ptr;
++	__u64 scm_result;
++	__u64 resp_type;
++	__u64 data;
++};
++
++#define PLANCK_FP_IOC_MAGIC		'P'
++#define PLANCK_FP_IOC_GET_INFO		_IOR(PLANCK_FP_IOC_MAGIC, 0x01, struct planck_fp_info)
++#define PLANCK_FP_IOC_SET_POWER		_IOW(PLANCK_FP_IOC_MAGIC, 0x02, __u32)
++#define PLANCK_FP_IOC_RESET		_IOW(PLANCK_FP_IOC_MAGIC, 0x03, __u32)
++#define PLANCK_FP_IOC_LOOKUP_APP	_IOWR(PLANCK_FP_IOC_MAGIC, 0x04, struct planck_fp_lookup)
++#define PLANCK_FP_IOC_LOAD_APP		_IOWR(PLANCK_FP_IOC_MAGIC, 0x05, struct planck_fp_load_app)
++#define PLANCK_FP_IOC_UNLOAD_APP	_IOW(PLANCK_FP_IOC_MAGIC, 0x06, __u32)
++#define PLANCK_FP_IOC_SEND_CMD		_IOWR(PLANCK_FP_IOC_MAGIC, 0x07, struct planck_fp_send_cmd)
++
++struct planck_fp_dev {
++	struct device *dev;
++	struct miscdevice misc;
++	struct mutex lock;
++
++	struct regulator *vdd;
++	struct gpio_desc *reset_gpio;
++	struct gpio_desc *irq_gpio;
++	struct gpio_desc *id_gpio;
++	int irq;
++
++	bool power_on;
++	u32 app_id;
++
++	atomic_t irq_count;
++	u32 last_read_irq;
++	wait_queue_head_t irq_wq;
++
++	struct qcom_tzmem_pool *cmd_pool;
++};
++
++static irqreturn_t planck_fp_irq_handler(int irq, void *data)
++{
++	struct planck_fp_dev *fp = data;
++
++	atomic_inc(&fp->irq_count);
++	wake_up_interruptible(&fp->irq_wq);
++	return IRQ_HANDLED;
++}
++
++static int planck_fp_ensure_cmd_pool(struct planck_fp_dev *fp)
++{
++	struct qcom_tzmem_pool_config cfg = {
++		.initial_size = PLANCK_FP_CMD_POOL_SIZE,
++		.policy = QCOM_TZMEM_POLICY_STATIC,
++	};
++
++	if (fp->cmd_pool)
++		return 0;
++
++	fp->cmd_pool = devm_qcom_tzmem_pool_new(fp->dev, &cfg);
++	if (IS_ERR(fp->cmd_pool)) {
++		int ret = PTR_ERR(fp->cmd_pool);
++
++		fp->cmd_pool = NULL;
++		return ret;
++	}
++
++	return 0;
++}
++
++static int planck_fp_set_power(struct planck_fp_dev *fp, bool enable)
++{
++	int ret;
++
++	if (enable == fp->power_on)
++		return 0;
++
++	if (enable) {
++		ret = regulator_enable(fp->vdd);
++		if (ret)
++			return ret;
++		msleep(5);
++	} else {
++		ret = regulator_disable(fp->vdd);
++		if (ret)
++			return ret;
++	}
++
++	fp->power_on = enable;
++	return 0;
++}
++
++static int planck_fp_ioctl_load_app(struct planck_fp_dev *fp, void __user *arg)
++{
++	struct planck_fp_load_app req;
++	struct qcom_tzmem_pool_config cfg = {};
++	struct qcom_tzmem_pool *pool;
++	void *buf;
++	phys_addr_t phys;
++	u32 app_id = 0;
++	int ret;
++
++	if (copy_from_user(&req, arg, sizeof(req)))
++		return -EFAULT;
++
++	if (!req.total_len || req.total_len > PLANCK_FP_MAX_APP_SIZE)
++		return -EINVAL;
++
++	cfg.initial_size = PAGE_ALIGN(req.total_len);
++	cfg.policy = QCOM_TZMEM_POLICY_STATIC;
++
++	pool = qcom_tzmem_pool_new(&cfg);
++	if (IS_ERR(pool))
++		return PTR_ERR(pool);
++
++	buf = qcom_tzmem_alloc(pool, req.total_len, GFP_KERNEL);
++	if (!buf) {
++		qcom_tzmem_pool_free(pool);
++		return -ENOMEM;
++	}
++
++	if (copy_from_user(buf, u64_to_user_ptr(req.image_ptr), req.total_len)) {
++		qcom_tzmem_free(buf);
++		qcom_tzmem_pool_free(pool);
++		return -EFAULT;
++	}
++
++	phys = qcom_tzmem_to_phys(buf);
++	ret = qcom_scm_qseecom_app_start(req.mdt_len, req.img_len, phys,
++					 &app_id, &req.scm_result,
++					 &req.resp_type, &req.data);
++
++	qcom_tzmem_free(buf);
++	qcom_tzmem_pool_free(pool);
++
++	if (!ret) {
++		req.app_id = app_id;
++		fp->app_id = app_id;
++	}
++
++	if (copy_to_user(arg, &req, sizeof(req)))
++		return -EFAULT;
++
++	return ret;
++}
++
++static int planck_fp_ioctl_send_cmd(struct planck_fp_dev *fp, void __user *arg)
++{
++	struct planck_fp_send_cmd req;
++	void *kreq, *krsp;
++	size_t req_alloc, rsp_alloc;
++	int ret;
++
++	if (copy_from_user(&req, arg, sizeof(req)))
++		return -EFAULT;
++
++	if (!req.req_len || !req.rsp_len ||
++	    req.req_len > PLANCK_FP_MAX_CMD_SIZE ||
++	    req.rsp_len > PLANCK_FP_MAX_CMD_SIZE)
++		return -EINVAL;
++
++	ret = planck_fp_ensure_cmd_pool(fp);
++	if (ret)
++		return ret;
++
++	req_alloc = PAGE_ALIGN(req.req_len);
++	rsp_alloc = PAGE_ALIGN(req.rsp_len);
++
++	kreq = qcom_tzmem_alloc(fp->cmd_pool, req_alloc, GFP_KERNEL);
++	if (!kreq)
++		return -ENOMEM;
++
++	krsp = qcom_tzmem_alloc(fp->cmd_pool, rsp_alloc, GFP_KERNEL);
++	if (!krsp) {
++		qcom_tzmem_free(kreq);
++		return -ENOMEM;
++	}
++
++	memset(kreq, 0, req_alloc);
++	memset(krsp, 0, rsp_alloc);
++
++	if (copy_from_user(kreq, u64_to_user_ptr(req.req_ptr), req.req_len)) {
++		ret = -EFAULT;
++		goto out;
++	}
++
++	ret = qcom_scm_qseecom_app_send_raw(req.app_id ? req.app_id : fp->app_id,
++					    kreq, req.req_len,
++					    krsp, req.rsp_len,
++					    &req.scm_result, &req.resp_type,
++					    &req.data);
++	if (!ret) {
++		if (copy_to_user(u64_to_user_ptr(req.rsp_ptr), krsp, req.rsp_len)) {
++			ret = -EFAULT;
++			goto out;
++		}
++	}
++
++	if (copy_to_user(arg, &req, sizeof(req)))
++		ret = -EFAULT;
++
++out:
++	qcom_tzmem_free(krsp);
++	qcom_tzmem_free(kreq);
++	return ret;
++}
++
++static long planck_fp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
++{
++	struct planck_fp_dev *fp = container_of(filp->private_data,
++						struct planck_fp_dev, misc);
++	void __user *uarg = (void __user *)arg;
++	int ret = 0;
++
++	mutex_lock(&fp->lock);
++
++	switch (cmd) {
++	case PLANCK_FP_IOC_GET_INFO: {
++		struct planck_fp_info info = {};
++		u32 ver = 0;
++
++		if (!qcom_scm_qseecom_version(&ver))
++			info.qsee_version = ver;
++		info.vendor_gpio = fp->id_gpio ? gpiod_get_value_cansleep(fp->id_gpio) : 0;
++		info.irq_count = atomic_read(&fp->irq_count);
++		info.irq_level = fp->irq_gpio ? gpiod_get_value_cansleep(fp->irq_gpio) : 0;
++		info.power_on = fp->power_on ? 1 : 0;
++		info.app_id = fp->app_id;
++
++		if (copy_to_user(uarg, &info, sizeof(info)))
++			ret = -EFAULT;
++		break;
++	}
++	case PLANCK_FP_IOC_SET_POWER: {
++		__u32 on;
++
++		if (copy_from_user(&on, uarg, sizeof(on))) {
++			ret = -EFAULT;
++			break;
++		}
++		ret = planck_fp_set_power(fp, on != 0);
++		break;
++	}
++	case PLANCK_FP_IOC_RESET: {
++		__u32 pulse_ms;
++
++		if (copy_from_user(&pulse_ms, uarg, sizeof(pulse_ms))) {
++			ret = -EFAULT;
++			break;
++		}
++		if (!pulse_ms || pulse_ms > 500)
++			pulse_ms = 10;
++
++		gpiod_set_value_cansleep(fp->reset_gpio, 1);
++		msleep(pulse_ms);
++		gpiod_set_value_cansleep(fp->reset_gpio, 0);
++		msleep(10);
++		break;
++	}
++	case PLANCK_FP_IOC_LOOKUP_APP: {
++		struct planck_fp_lookup req;
++		u32 id = 0;
++
++		if (copy_from_user(&req, uarg, sizeof(req))) {
++			ret = -EFAULT;
++			break;
++		}
++		req.name[sizeof(req.name) - 1] = '\0';
++		req.err = qcom_scm_qseecom_app_get_id(req.name, &id);
++		req.app_id = req.err ? 0 : id;
++		if (!req.err && !fp->app_id)
++			fp->app_id = id;
++		if (copy_to_user(uarg, &req, sizeof(req)))
++			ret = -EFAULT;
++		break;
++	}
++	case PLANCK_FP_IOC_LOAD_APP:
++		ret = planck_fp_ioctl_load_app(fp, uarg);
++		break;
++	case PLANCK_FP_IOC_UNLOAD_APP: {
++		__u32 id;
++		u64 scm_res = 0;
++
++		if (copy_from_user(&id, uarg, sizeof(id))) {
++			ret = -EFAULT;
++			break;
++		}
++		if (!id)
++			id = fp->app_id;
++		ret = qcom_scm_qseecom_app_shutdown(id, &scm_res);
++		if (!ret && id == fp->app_id)
++			fp->app_id = 0;
++		break;
++	}
++	case PLANCK_FP_IOC_SEND_CMD:
++		ret = planck_fp_ioctl_send_cmd(fp, uarg);
++		break;
++	default:
++		ret = -ENOTTY;
++		break;
++	}
++
++	mutex_unlock(&fp->lock);
++	return ret;
++}
++
++static __poll_t planck_fp_poll(struct file *filp, poll_table *wait)
++{
++	struct planck_fp_dev *fp = container_of(filp->private_data,
++						struct planck_fp_dev, misc);
++
++	poll_wait(filp, &fp->irq_wq, wait);
++	if ((u32)atomic_read(&fp->irq_count) != fp->last_read_irq)
++		return EPOLLIN | EPOLLRDNORM;
++	return 0;
++}
++
++static ssize_t planck_fp_read(struct file *filp, char __user *buf,
++			      size_t count, loff_t *ppos)
++{
++	struct planck_fp_dev *fp = container_of(filp->private_data,
++						struct planck_fp_dev, misc);
++	u32 cnt;
++	int ret;
++
++	if (count < sizeof(cnt))
++		return -EINVAL;
++
++	if (!(filp->f_flags & O_NONBLOCK)) {
++		ret = wait_event_interruptible(fp->irq_wq,
++			(u32)atomic_read(&fp->irq_count) != fp->last_read_irq);
++		if (ret)
++			return ret;
++	}
++
++	cnt = atomic_read(&fp->irq_count);
++	fp->last_read_irq = cnt;
++	if (copy_to_user(buf, &cnt, sizeof(cnt)))
++		return -EFAULT;
++
++	return sizeof(cnt);
++}
++
++static const struct file_operations planck_fp_fops = {
++	.owner		= THIS_MODULE,
++	.unlocked_ioctl	= planck_fp_ioctl,
++	.compat_ioctl	= compat_ptr_ioctl,
++	.poll		= planck_fp_poll,
++	.read		= planck_fp_read,
++};
++
++static int planck_fp_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct planck_fp_dev *fp;
++	int ret;
++
++	fp = devm_kzalloc(dev, sizeof(*fp), GFP_KERNEL);
++	if (!fp)
++		return -ENOMEM;
++
++	fp->dev = dev;
++	mutex_init(&fp->lock);
++	init_waitqueue_head(&fp->irq_wq);
++	atomic_set(&fp->irq_count, 0);
++
++	fp->vdd = devm_regulator_get(dev, "vdd");
++	if (IS_ERR(fp->vdd))
++		return dev_err_probe(dev, PTR_ERR(fp->vdd), "failed to get vdd\n");
++
++	fp->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
++	if (IS_ERR(fp->reset_gpio))
++		return dev_err_probe(dev, PTR_ERR(fp->reset_gpio), "failed to get reset gpio\n");
++
++	fp->irq_gpio = devm_gpiod_get(dev, "irq", GPIOD_IN);
++	if (IS_ERR(fp->irq_gpio))
++		return dev_err_probe(dev, PTR_ERR(fp->irq_gpio), "failed to get irq gpio\n");
++
++	fp->id_gpio = devm_gpiod_get_optional(dev, "id", GPIOD_IN);
++	if (IS_ERR(fp->id_gpio))
++		return dev_err_probe(dev, PTR_ERR(fp->id_gpio), "failed to get id gpio\n");
++
++	fp->irq = platform_get_irq(pdev, 0);
++	if (fp->irq < 0)
++		return fp->irq;
++
++	ret = devm_request_irq(dev, fp->irq, planck_fp_irq_handler,
++			       IRQF_TRIGGER_RISING | IRQF_ONESHOT,
++			       "planck-fp", fp);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to request irq %d\n", fp->irq);
++
++	device_init_wakeup(dev, true);
++
++	fp->misc.minor = MISC_DYNAMIC_MINOR;
++	fp->misc.name = "planck_fp";
++	fp->misc.fops = &planck_fp_fops;
++
++	ret = misc_register(&fp->misc);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to register misc device\n");
++
++	platform_set_drvdata(pdev, fp);
++
++	dev_info(dev, "planck fingerprint bridge ready (vendor_gpio=%d, irq=%d)\n",
++		 fp->id_gpio ? gpiod_get_value_cansleep(fp->id_gpio) : -1,
++		 fp->irq);
++
++	return 0;
++}
++
++static void planck_fp_remove(struct platform_device *pdev)
++{
++	struct planck_fp_dev *fp = platform_get_drvdata(pdev);
++
++	misc_deregister(&fp->misc);
++	if (fp->power_on)
++		regulator_disable(fp->vdd);
++}
++
++static const struct of_device_id planck_fp_of_match[] = {
++	{ .compatible = "huawei,planck-fingerprint" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, planck_fp_of_match);
++
++static struct platform_driver planck_fp_driver = {
++	.probe = planck_fp_probe,
++	.remove = planck_fp_remove,
++	.driver = {
++		.name = "planck-fp",
++		.of_match_table = planck_fp_of_match,
++	},
++};
++module_platform_driver(planck_fp_driver);
++
++MODULE_DESCRIPTION("HUAWEI MateBook E 2019 (planck) fingerprint QSEECOM bridge");
++MODULE_LICENSE("GPL");
+diff --git a/arch/arm64/boot/dts/qcom/sdm850-huawei-matebook-e-2019.dts b/arch/arm64/boot/dts/qcom/sdm850-huawei-matebook-e-2019.dts
+index 9b217580e..452cbaa7a 100644
+--- a/arch/arm64/boot/dts/qcom/sdm850-huawei-matebook-e-2019.dts
++++ b/arch/arm64/boot/dts/qcom/sdm850-huawei-matebook-e-2019.dts
+@@ -83,6 +83,18 @@ led: led-camera-indicator {
+ 		};
+ 	};
+ 
++	fingerprint: fingerprint {
++		compatible = "huawei,planck-fingerprint";
++		vdd-supply = <&vreg_l19a_3p0>;
++		reset-gpios = <&tlmm 104 GPIO_ACTIVE_LOW>;
++		irq-gpios = <&tlmm 121 GPIO_ACTIVE_HIGH>;
++		id-gpios = <&tlmm 87 GPIO_ACTIVE_HIGH>;
++		interrupt-parent = <&tlmm>;
++		interrupts = <121 IRQ_TYPE_EDGE_RISING>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&fp_default>;
++	};
++
+ 	sw_edp_1p2: regulator-edp-1p2 {
+ 		compatible = "regulator-fixed";
+ 		regulator-name = "sw_edp_1p2";
+@@ -808,6 +881,29 @@ sn65dsi86_pin_active: sn65dsi86-enable-state {
+ 		drive-strength = <2>;
+ 		bias-disable;
+ 	};
++
++	fp_default: fp-default-state {
++		reset-pins {
++			pins = "gpio104";
++			function = "gpio";
++			drive-strength = <2>;
++			bias-disable;
++		};
++
++		irq-pins {
++			pins = "gpio121";
++			function = "gpio";
++			drive-strength = <2>;
++			bias-pull-down;
++		};
++
++		id-pins {
++			pins = "gpio87";
++			function = "gpio";
++			drive-strength = <2>;
++			bias-pull-down;
++		};
++	};
+ };
+ 
+ &uart6 {

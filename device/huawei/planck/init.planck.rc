@@ -16,6 +16,9 @@ on post-fs-data
     mkdir /data/vendor/wifi 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa 0770 wifi wifi
     mkdir /data/vendor/wifi/wpa/sockets 0770 wifi wifi
+    mkdir /data/vendor/fingerprint 0770 system system
+    mkdir /data/vendor/fingerprint/tzdata 0770 system system
+    mkdir /data/vendor/fingerprint/tzpersist 0770 system system
     setprop sys.use_memfd true
 
 on boot

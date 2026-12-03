@@ -20,6 +20,7 @@ ath10k/WCN3990/hw1.0/            (board-2.bin, firmware-5.bin, wlanmdsp.mbn)
 qca/                             (crbtfw21.tlv, crnv21.bin for WCN3990 Bluetooth)
 qcom/a630_sqe.fw
 qcom/a630_gmu.bin
+planck/FINGERPR.MBN              (optional: fingerprint TrustZone app extracted from BIOS TZAPPS/FINGERPR.MBN)
 ```
 
 Notes from PAK-AL09 bring-up (`matebook-e2019-archlive`):

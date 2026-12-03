@@ -26,6 +26,7 @@
 | 电源 | Planck EC、电池、UCSI 内核补丁；AOSP health HAL | 待真机 |
 | Wi-Fi/蓝牙 | WCN3990、`ath10k_snoc`、QRTR/RMTFS/TQFTPSERV/pd-mapper | 待固件和真机 |
 | USB | `a600000.usb` gadget/adb；USB host 作为第二启动配置 | 待真机 |
+| 指纹 | `/dev/planck_fp`（QSEECOM + GPIO/LDO19A）、Android 17 AIDL V5 HAL（ELAN7002 + QSEE GPFS/RPMB 模板持久化，需导入本机 `TZAPPS/FINGERPR.MBN`） | 真机验证通过 |
 | 音频 | 仅保证 audioserver 有示例 HAL，真实 WCD9340 路由未完成 | 未完成 |
 | 相机/传感器 | 内核已有基础节点，Android HAL 尚未接入 | 未完成 |
 | 蜂窝网络 | 主因 WCN3990 之外的 MSS/QMI 与 RIL 未适配 | 未完成 |
