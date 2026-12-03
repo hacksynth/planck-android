@@ -30,6 +30,10 @@ constexpr const char* kTaPath = "/vendor/firmware/planck/FINGERPR.MBN";
 constexpr const char* kFpDataDir = "/data/vendor/fingerprint";
 constexpr const char* kGpfsDataRoot = "/data/vendor/fingerprint/tzdata/";
 constexpr const char* kGpfsPersistRoot = "/data/vendor/fingerprint/tzpersist/";
+// Adaptive template learning (0x9009) is opt-in. It has been observed to
+// degrade the stored template over a few matches until every verify returns -1,
+// which only a re-enroll recovers from. Touch this flag to re-enable it.
+constexpr const char* kTemplateUpdateFlag = "/data/vendor/fingerprint/enable_template_update";
 
 constexpr int kMaxTemplates = 5;
 
@@ -1201,6 +1205,10 @@ VerifyResult QseeFingerprint::verifyCaptured() {
 void QseeFingerprint::updateTemplateAfterMatch() {
     std::lock_guard<std::mutex> lock(mLock);
     if (!mReady) return;
+    if (access(kTemplateUpdateFlag, F_OK) != 0) {
+        FP_LOGI("updateTemplateAfterMatch skipped: adaptive update disabled");
+        return;
+    }
     int32_t r = simpleCmdLocked(kCmdUpdateAll);
     FP_LOGI("updateTemplateAfterMatch (0x9009) -> %d", r);
 }
