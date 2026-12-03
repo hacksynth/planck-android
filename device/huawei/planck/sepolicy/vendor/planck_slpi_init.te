@@ -1,0 +1,14 @@
+type planck_slpi_init, domain;
+type planck_slpi_init_exec, exec_type, vendor_file_type, file_type;
+init_daemon_domain(planck_slpi_init);
+
+vendor_public_prop(vendor_planck_slpi_prop)
+set_prop(planck_slpi_init, vendor_planck_slpi_prop)
+get_prop(vendor_init, vendor_planck_slpi_prop)
+
+allow planck_slpi_init vendor_shell_exec:file rx_file_perms;
+allow planck_slpi_init vendor_toolbox_exec:file rx_file_perms;
+allow planck_slpi_init sysfs_remoteproc:dir r_dir_perms;
+allow planck_slpi_init sysfs_remoteproc:lnk_file read;
+allow planck_slpi_init sysfs_remoteproc:file rw_file_perms;
+allow planck_slpi_init fastrpc_device:chr_file getattr;

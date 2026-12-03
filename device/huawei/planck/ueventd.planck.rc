@@ -6,6 +6,7 @@
 /dev/fastrpc-adsp 0660 system system
 /dev/fastrpc-cdsp 0660 system system
 /dev/fastrpc-slpi 0660 system system
+/dev/fastrpc-sdsp 0660 system system
 /dev/planck_fp 0660 system system
 /dev/0:0:0:49476 0660 system system
 /dev/ufs-bsg0 0660 system system
@@ -13,4 +14,5 @@
 /dev/bsg/ufs-bsg0 0660 system system
 /sys/class/leds/white:camera-indicator brightness 0664 root camera
 /sys/class/backlight/* brightness 0664 system system
+/sys/class/backlight/* bl_power 0664 system system
 

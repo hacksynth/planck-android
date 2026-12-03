@@ -2,33 +2,34 @@
 
 面向 HUAWEI MateBook E 2019（PAK-AL09，Snapdragon 850 / SDM850）的 LineageOS 24.0（Android 17）移植工程。
 
-> **状态：首个可构建基线，尚未完成真机验收。**
+> **状态：实验性真机可用版本（LineageOS 24.0 / Android 17）。**
 >
-> 本仓库不是可直接刷入的成品 ROM。设备构建、内核和设备树已接线，但仍需要构建机生成镜像，并在关闭 Secure Boot 的 PAK-AL09 上完成启动和硬件回归测试。安装操作会改动 GPT 分区，错误目标可能导致 Windows、UFS 数据及恢复分区全部丢失。
+> 本仓库不是可直接刷入的成品 ROM，仍需在构建机生成镜像并在关闭 Secure Boot 的 PAK-AL09 上部署。安装操作会改动 GPT 分区，错误目标可能导致 Windows、UFS 数据及恢复分区全部丢失。
 
 ## 技术路线
 
 本机没有可用的 Android Bootloader、fastboot 分区或高通 Android BSP。方案与同系列的 MateBook E Go 一致：
 
 1. 在树外构建 Linux stable v7.3.5 `arm64` 内核，启用 Android/Bionic 与 SELinux 所需接口。
-2. 在主线上游 `sdm850-huawei-matebook-e-2019` 设备树上叠加 Planck EC、电池、UCSI 和 Android USB 调试配置。
+2. 在主线上游 `sdm850-huawei-matebook-e-2019` 设备树上叠加 Planck EC（含面板 EC 背光联动）、电池、UCSI、指纹节点和 Android USB 调试配置。
 3. 使用 LineageOS 24.0 设备树生成 `super`、`boot`、`metadata` 和 `userdata` 镜像。
 4. 通过 ESP 上的 Unified Kernel Image（UKI）或已有 AA64 UEFI 启动器加载内核、Android ramdisk、Planck DTB 和命令行。
-5. 图形使用 mainline DRM/MSM + minigbm + drm_hwcomposer；首版使用 ANGLE/SwiftShader，后续可替换为 Freedreno/Turnip 硬件 Vulkan。
+5. 图形使用 mainline DRM/MSM + minigbm + drm_hwcomposer + ANGLE + Mesa Freedreno/Turnip 硬件 Vulkan。
 
 ## 当前实现范围
 
 | 子系统 | 当前实现 | 验收状态 |
 |---|---|---|
-| UEFI 启动 | v7.3.5 EFI 内核、systemd-boot 或现有 AA64 启动器、双 DTB | 待真机 |
-| 显示与触摸 | 上游 eDP/SN65DSI86 与 Goodix I2C-HID 配置 | 待 Android 用户态 |
-| GPU | minigbm MSM、drm_hwcomposer、ANGLE/SwiftShader | 待真机 |
-| 电源 | Planck EC、电池、UCSI 内核补丁；AOSP health HAL | 待真机 |
-| Wi-Fi/蓝牙 | WCN3990、`ath10k_snoc`、QRTR/RMTFS/TQFTPSERV/pd-mapper | 待固件和真机 |
-| USB | `a600000.usb` gadget/adb；USB host 作为第二启动配置 | 待真机 |
+| UEFI 启动 | v7.3.5 EFI 内核、systemd-boot 或现有 AA64 启动器、双 DTB | 真机验证通过 |
+| 显示、背光与触摸 | 上游 eDP/SN65DSI86（2160×1440）、Goodix I2C-HID 触控；DTS 绑定 Planck EC 背光（支持亮度调节与锁屏完全熄灭） | 真机验证通过 |
+| GPU | minigbm MSM、drm_hwcomposer、ANGLE + Mesa Turnip 硬件 Vulkan | 真机验证通过 |
+| 电源 | Planck EC、电池、UCSI 内核补丁；AOSP health HAL | 真机验证通过 |
+| Wi-Fi/蓝牙 | WCN3990、`ath10k_snoc`、QRTR/RMTFS/TQFTPSERV/pd-mapper | 真机验证通过 |
+| USB | `a600000.usb` gadget/adb；USB host 作为第二启动配置 | 真机验证通过 |
 | 指纹 | `/dev/planck_fp`（QSEECOM + GPIO/LDO19A）、Android 17 AIDL V5 HAL（ELAN7002 + QSEE GPFS/RPMB 模板持久化，需导入本机 `TZAPPS/FINGERPR.MBN`） | 真机验证通过 |
+| 传感器与自动旋转 | 高通 SLPI（`qcslpi850.mbn`）、`hexagonrpcd`、板级传感器注册表与 Android 17 AIDL V3 HAL（加速度计、陀螺仪、环境光，支持四向自动旋转） | 真机验证通过 |
 | 音频 | 仅保证 audioserver 有示例 HAL，真实 WCD9340 路由未完成 | 未完成 |
-| 相机/传感器 | 内核已有基础节点，Android HAL 尚未接入 | 未完成 |
+| 相机 | 内核已有基础节点，Android Camera HAL 尚未接入 | 未完成 |
 | 蜂窝网络 | 主因 WCN3990 之外的 MSS/QMI 与 RIL 未适配 | 未完成 |
 
 详细边界和后续工作见 [docs/PORTING.md](docs/PORTING.md)，设备定义位于 [device/huawei/planck](device/huawei/planck)。

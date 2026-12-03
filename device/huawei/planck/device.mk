@@ -31,6 +31,10 @@ PLANCK_FIRMWARE_FILES := $(shell find $(LOCAL_PATH)/firmware -type f \
 PRODUCT_COPY_FILES += $(foreach f,$(PLANCK_FIRMWARE_FILES),\
     $(f):$(TARGET_COPY_OUT_VENDOR)/firmware/$(patsubst $(LOCAL_PATH)/firmware/%,%,$(f)))
 
+PLANCK_SENSOR_REGISTRY_FILES := $(shell find $(LOCAL_PATH)/sensors/hexagonrpcd-root -type f 2>/dev/null)
+PRODUCT_COPY_FILES += $(foreach f,$(PLANCK_SENSOR_REGISTRY_FILES),\
+    $(f):$(TARGET_COPY_OUT_VENDOR)/etc/sensors/hexagonrpcd-root/$(patsubst $(LOCAL_PATH)/sensors/hexagonrpcd-root/%,%,$(f)))
+
 PLANCK_KERNEL_MODULES := $(wildcard $(LOCAL_PATH)/prebuilt-boot/modules/*.ko)
 PRODUCT_COPY_FILES += $(foreach f,$(PLANCK_KERNEL_MODULES),\
     $(f):$(TARGET_COPY_OUT_VENDOR)/lib/modules/$(notdir $(f)))
@@ -83,8 +87,10 @@ PRODUCT_PACKAGES += \
     android.hardware.power-service.example \
     android.hardware.light-service.planck \
     android.hardware.biometrics.fingerprint-service.planck \
+    android.hardware.sensors-service.planck \
+    hexagonrpcd \
+    init.planck.slpi.sh \
     com.android.hardware.audio \
-    com.android.hardware.sensors \
     com.android.hardware.keymint.rust_nonsecure \
     com.android.hardware.gatekeeper.nonsecure \
     init.planck.usb.sh
@@ -117,6 +123,9 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/tablet_core_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/tablet_core_hardware.xml \
     frameworks/native/data/etc/android.hardware.touchscreen.multitouch.jazzhand.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.touchscreen.multitouch.jazzhand.xml \
     frameworks/native/data/etc/android.hardware.fingerprint.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.fingerprint.xml \
+    frameworks/native/data/etc/android.hardware.sensor.accelerometer.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.accelerometer.xml \
+    frameworks/native/data/etc/android.hardware.sensor.gyroscope.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.gyroscope.xml \
+    frameworks/native/data/etc/android.hardware.sensor.light.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.light.xml \
     frameworks/native/data/etc/android.hardware.wifi.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.xml \
     frameworks/native/data/etc/android.hardware.wifi.direct.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.direct.xml \
     frameworks/native/data/etc/android.hardware.bluetooth.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth.xml \

@@ -1,0 +1,24 @@
+service vendor.planck-slpi-init /vendor/bin/init.planck.slpi.sh
+    class core
+    user root
+    group system
+    disabled
+    oneshot
+
+service vendor.hexagonrpcd-sdsp /vendor/bin/hexagonrpcd -f /dev/fastrpc-sdsp -d sdsp -s -R /vendor/etc/sensors/hexagonrpcd-root
+    class core
+    user root
+    group system
+    disabled
+
+service vendor.sensors-planck /vendor/bin/hw/android.hardware.sensors-service.planck
+    class hal
+    user system
+    group system
+    rlimit rtprio 10 10
+
+on post-fs-data
+    start vendor.planck-slpi-init
+
+on property:vendor.planck.slpi.ready=1
+    start vendor.hexagonrpcd-sdsp
