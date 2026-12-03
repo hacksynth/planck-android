@@ -52,6 +52,12 @@ class QseeFingerprint {
     // Sensor wake-on-event + capture. Blocks until touch or cancelFd signals.
     CaptureResult waitAndCapture(bool forEnroll, int cancelFd);
 
+    // Capture another frame while already in sensing mode (no WOE wait).
+    CaptureResult captureNextFrame(bool forEnroll, int cancelFd);
+
+    // Non-blocking check whether the finger has been lifted from the sensor.
+    bool isFingerReleased();
+
     // Wait until finger is lifted from sensor or cancelFd signals.
     bool waitFingerUp(int cancelFd, int timeoutMs = 8000);
 

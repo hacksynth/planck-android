@@ -432,8 +432,42 @@ void PlanckSession::runAuthenticate(int64_t /*operationId*/,
             continue;
         }
 
+        // Try up to 4 frames on a single press while the finger stays down.
+        // Side-mounted capacitive sensors often trigger WOE before the fingertip
+        // has settled flat; retrying 2-3 fresh frames avoids false rejections.
+        planck::fp::VerifyResult vr{};
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            if (attempt > 0) {
+                pollfd p{cancel->fd(), POLLIN, 0};
+                if (poll(&p, 1, 40) > 0 || cancel->isCanceled() || isClosed()) {
+                    mHw->enterIdle();
+                    mCb->onError(Error::CANCELED, 0);
+                    return;
+                }
+                if (mHw->isFingerReleased()) {
+                    break;
+                }
+                CaptureResult rcap = mHw->captureNextFrame(false, cancel->fd());
+                if (rcap == CaptureResult::CANCELED || isClosed()) {
+                    mHw->enterIdle();
+                    mCb->onError(Error::CANCELED, 0);
+                    return;
+                }
+                if (rcap == CaptureResult::NO_FINGER) {
+                    break;
+                }
+                if (rcap != CaptureResult::OK) {
+                    continue;
+                }
+            }
+
+            vr = mHw->verifyCaptured();
+            if (vr.matched) {
+                break;
+            }
+        }
+
         mCb->onAcquired(AcquiredInfo::GOOD, 0);
-        auto vr = mHw->verifyCaptured();
         if (vr.matched) {
             FP_LOGI("Auth MATCHED idx=%d fid=%d", vr.fp_index, vr.fid);
             clearLockout();

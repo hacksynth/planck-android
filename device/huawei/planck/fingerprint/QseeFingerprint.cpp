@@ -1065,14 +1065,27 @@ CaptureResult QseeFingerprint::waitAndCapture(bool forEnroll, int cancelFd) {
 
     if (isCancelSignaled(cancelFd)) return CaptureResult::CANCELED;
 
+    // Brief settle delay after WOE edge IRQ so the fingertip lands flat on the
+    // narrow side-mounted sensor instead of capturing a grazing partial edge.
+    if (cancelFd >= 0) {
+        pollfd p{cancelFd, POLLIN, 0};
+        if (poll(&p, 1, 50) > 0) return CaptureResult::CANCELED;
+    } else {
+        usleep(50000);
+    }
+
     {
         std::lock_guard<std::mutex> lock(mLock);
         simpleCmdLocked(kCmdSensingMode);
     }
 
+    return captureNextFrame(forEnroll, cancelFd);
+}
+
+CaptureResult QseeFingerprint::captureNextFrame(bool forEnroll, int cancelFd) {
     uint32_t capCmd = forEnroll ? kCmdCaptureEnroll : kCmdCaptureVerify;
     CaptureResult last = CaptureResult::UNSTABLE;
-    for (int tries = 0; tries < 5; ++tries) {
+    for (int tries = 0; tries < 6; ++tries) {
         if (isCancelSignaled(cancelFd)) return CaptureResult::CANCELED;
         int32_t ret = -1;
         int32_t qual = 0, area = 0;
@@ -1102,6 +1115,17 @@ CaptureResult QseeFingerprint::waitAndCapture(bool forEnroll, int cancelFd) {
         }
     }
     return last;
+}
+
+bool QseeFingerprint::isFingerReleased() {
+    std::lock_guard<std::mutex> lock(mLock);
+    if (!mReady) return true;
+    int32_t r = simpleCmdLocked(kCmdIsFingerReleased);
+    if (r == 2) {
+        simpleCmdLocked(kCmdReK);
+        return true;
+    }
+    return r == 1;
 }
 
 bool QseeFingerprint::waitFingerUp(int cancelFd, int timeoutMs) {
@@ -1177,7 +1201,8 @@ VerifyResult QseeFingerprint::verifyCaptured() {
 void QseeFingerprint::updateTemplateAfterMatch() {
     std::lock_guard<std::mutex> lock(mLock);
     if (!mReady) return;
-    simpleCmdLocked(kCmdUpdateAll);
+    int32_t r = simpleCmdLocked(kCmdUpdateAll);
+    FP_LOGI("updateTemplateAfterMatch (0x9009) -> %d", r);
 }
 
 std::vector<int32_t> QseeFingerprint::enumerateEnrollments(int32_t userId) {
